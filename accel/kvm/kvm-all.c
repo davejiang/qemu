@@ -107,6 +107,7 @@ bool kvm_pre_fault_memory_supported;
 static bool kvm_immediate_exit;
 static uint64_t kvm_supported_memory_attributes;
 static bool kvm_guest_memfd_supported;
+static uint64_t kvm_guest_memfd_flags;
 static hwaddr kvm_max_slot_size = ~0;
 
 static const KVMCapabilityInfo kvm_required_capabilities[] = {
@@ -3060,6 +3061,8 @@ static int kvm_init(AccelState *as, MachineState *ms)
         kvm_vm_check_extension(s, KVM_CAP_GUEST_MEMFD) &&
         kvm_vm_check_extension(s, KVM_CAP_USER_MEMORY2) &&
         (kvm_supported_memory_attributes & KVM_MEMORY_ATTRIBUTE_PRIVATE);
+    kvm_guest_memfd_flags = kvm_vm_check_extension(s,
+                                                   KVM_CAP_GUEST_MEMFD_FLAGS);
     kvm_pre_fault_memory_supported = kvm_vm_check_extension(s, KVM_CAP_PRE_FAULT_MEMORY);
 
     if (s->kernel_irqchip_split == ON_OFF_AUTO_AUTO) {
@@ -4745,6 +4748,7 @@ void kvm_mark_guest_state_protected(void)
 
 int kvm_create_guest_memfd(uint64_t size, uint64_t flags, Error **errp)
 {
+    int node = current_machine ? current_machine->guest_memfd_node : -1;
     int fd;
     struct kvm_create_guest_memfd guest_memfd = {
         .size = size,
@@ -4756,9 +4760,31 @@ int kvm_create_guest_memfd(uint64_t size, uint64_t flags, Error **errp)
         return -1;
     }
 
+    /*
+     * KVM rejects a nonzero node (or pad) unless BIND_NODE is set, so only
+     * touch either when a node was actually requested.
+     */
+    if (node >= 0) {
+        if (!(kvm_guest_memfd_flags & GUEST_MEMFD_FLAG_BIND_NODE)) {
+            error_setg(errp, "KVM does not support guest_memfd node binding");
+            error_append_hint(errp, "Host kernel needs "
+                              "GUEST_MEMFD_FLAG_BIND_NODE (CONFIG_NUMA).\n");
+            return -1;
+        }
+        guest_memfd.flags |= GUEST_MEMFD_FLAG_BIND_NODE;
+        guest_memfd.node = node;
+    }
+
     fd = kvm_vm_ioctl(kvm_state, KVM_CREATE_GUEST_MEMFD, &guest_memfd);
     if (fd < 0) {
         error_setg_errno(errp, errno, "Error creating KVM guest_memfd");
+        if (node >= 0 && errno == EINVAL) {
+            error_append_hint(errp, "Node %d may not be bindable: it must be "
+                              "online with memory and allow userspace NUMA "
+                              "placement (N_MEMORY_USER_NUMA), which a private "
+                              "node only has if granted "
+                              "NODE_MEMORY_CAP_USER_NUMA.\n", node);
+        }
         return -1;
     }
 

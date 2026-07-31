@@ -425,6 +425,35 @@ static void machine_set_aux_ram_share(Object *obj, bool value, Error **errp)
 }
 #endif
 
+static void machine_get_guest_memfd_node(Object *obj, Visitor *v,
+                                         const char *name, void *opaque,
+                                         Error **errp)
+{
+    MachineState *ms = MACHINE(obj);
+    int64_t value = ms->guest_memfd_node;
+
+    visit_type_int(v, name, &value, errp);
+}
+
+static void machine_set_guest_memfd_node(Object *obj, Visitor *v,
+                                         const char *name, void *opaque,
+                                         Error **errp)
+{
+    MachineState *ms = MACHINE(obj);
+    int64_t value;
+
+    if (!visit_type_int(v, name, &value, errp)) {
+        return;
+    }
+
+    if (value < -1 || value > INT32_MAX) {
+        error_setg(errp, "Invalid guest-memfd-node value %" PRId64, value);
+        return;
+    }
+
+    ms->guest_memfd_node = value;
+}
+
 static bool machine_get_usb(Object *obj, Error **errp)
 {
     MachineState *ms = MACHINE(obj);
@@ -1161,6 +1190,12 @@ static void machine_class_init(ObjectClass *oc, const void *data)
         "Use anonymous shared memory for auxiliary guest RAMs");
 #endif
 
+    object_class_property_add(oc, "guest-memfd-node", "int",
+        machine_get_guest_memfd_node, machine_set_guest_memfd_node,
+        NULL, NULL);
+    object_class_property_set_description(oc, "guest-memfd-node",
+        "NUMA node to bind guest_memfd memory to (-1 for no binding)");
+
     object_class_property_add_bool(oc, "usb",
         machine_get_usb, machine_set_usb);
     object_class_property_set_description(oc, "usb",
@@ -1236,6 +1271,7 @@ static void machine_initfn(Object *obj)
     ms->kernel_cmdline = g_strdup("");
     ms->ram_size = mc->default_ram_size;
     ms->maxram_size = mc->default_ram_size;
+    ms->guest_memfd_node = -1;
 
     if (mc->nvdimm_supported) {
         ms->nvdimms_state = g_new0(NVDIMMState, 1);

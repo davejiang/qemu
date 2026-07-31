@@ -418,6 +418,12 @@ struct MachineState {
     HostMemoryBackend *memdev;
     bool aux_ram_share;
     /*
+     * NUMA node that guest_memfd allocations are bound to, or -1 for no
+     * binding.  Set via the "guest-memfd-node" machine property; requires
+     * host support for GUEST_MEMFD_FLAG_BIND_NODE.
+     */
+    int32_t guest_memfd_node;
+    /*
      * convenience alias to ram_memdev_id backend memory region
      * or to numa container memory region
      */
